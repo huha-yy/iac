@@ -1,0 +1,888 @@
+{
+  "meta": {
+    "version": "v1.0",
+    "cloud": "TCE 3.0.10",
+    "description": "建行私有云原子能力图谱"
+  },
+  "modules": {
+    "ccb-tce-cvm": {
+      "desc": "标准云服务器，用于应用部署",
+      "source": "modules/ccb-tce-cvm",
+      "dependencies": [
+        "ccb-tce-vpc",
+        "ccb-tce-subnet",
+        "ccb-tce-security_group"
+      ],
+      "inputs": {
+        "availability_zone": {
+          "type": "string",
+          "desc": "可用区名称 (e.g., ap-beijing-1)"
+        },
+        "subnet_id": {
+          "type": "string",
+          "desc": "子网实例 ID (需引用 ccb-tce-subnet 模块输出)"
+        },
+        "image_id": {
+          "type": "string",
+          "desc": "镜像 ID (e.g., img-xxxxxx)"
+        },
+        "security_groups": {
+          "type": "set(string)",
+          "desc": "安全组 ID 集合"
+        },
+        "vpc_id": {
+          "type": "string",
+          "desc": "VPC 实例 ID（可选，指定时必须与 subnet_id 匹配）",
+          "default": ""
+        },
+        "instance_name": {
+          "type": "string",
+          "default": "ccb-vm-instance",
+          "desc": "实例名称 (最长60字符)"
+        },
+        "instance_type": {
+          "type": "string",
+          "default": "S5.MEDIUM4",
+          "desc": "机型规格 (默认 S5.MEDIUM4 - 2C4G)"
+        },
+        "system_disk_size": {
+          "type": "number",
+          "default": 50,
+          "desc": "系统盘大小 (GB)，默认 50GB"
+        },
+        "tags": {
+          "type": "map(string)",
+          "default": {},
+          "desc": "业务标签"
+        }
+      },
+      "system_limits": {
+        "internet_max_bandwidth_out": {
+          "value": 0,
+          "desc": "公网出带宽上限 (Mbps)。私有云内网强制为 0。"
+        },
+        "system_disk_type": {
+          "value": "CLOUD_PREMIUM",
+          "desc": "系统盘介质类型。强制高性能云硬盘。"
+        },
+        "instance_charge_type": {
+          "value": "POSTPAID_BY_HOUR",
+          "desc": "计费模式。默认按量计费。"
+        },
+        "stopped_mode": {
+          "value": "STOP_CHARGING",
+          "desc": "关机计费模式。默认关机不收费。"
+        }
+      },
+      "outputs": [
+        "id",
+        "private_ip",
+        "availability_zone",
+        "public_ip",
+        "instance_name",
+        "instance_charge_type",
+        "vpc_id",
+        "instance_status",
+        "tags"
+      ]
+    },
+    "ccb-tce-route_table": {
+      "desc": "路由表，用于控制流量转发",
+      "source": "modules/ccb-tce-route_table",
+      "dependencies": [
+        "ccb-tce-vpc"
+      ],
+      "inputs": {
+        "vpc_id": {
+          "type": "string",
+          "desc": "所属 VPC ID (需引用 ccb-tce-vpc 模块输出)"
+        },
+        "route_table_name": {
+          "type": "string",
+          "desc": "路由表名称"
+        },
+        "tags": {
+          "type": "map(string)",
+          "default": {},
+          "desc": "附加标签"
+        },
+        "legacy_route_entries": {
+          "type": "list(object({ cidr_block = string; next_hub = string; next_type = string }))",
+          "default": [],
+          "desc": "老式路由条目（tencentcloud_route_entry）"
+        },
+        "route_table_entries": {
+          "type": "list(object({ destination_cidr_block = string; next_hub = string; next_type = string; description = string }))",
+          "default": [],
+          "desc": "现代路由条目（tencentcloud_route_table_entry）"
+        }
+      },
+      "system_limits": {},
+      "outputs": [
+        "id",
+        "name",
+        "vpc_id",
+        "is_default",
+        "legacy_route_entry_ids",
+        "route_table_entry_ids"
+      ]
+    },
+    "ccb-tce-security_group": {
+      "desc": "安全组，用于控制网络访问",
+      "source": "modules/ccb-tce-security_group",
+      "inputs": {
+        "name": {
+          "type": "string",
+          "desc": "安全组名称 (e.g., sg-web-prod)"
+        },
+        "description": {
+          "type": "string",
+          "desc": "用途描述 (银行合规强制要求，必须说明用途)"
+        },
+        "ingress_rules": {
+          "type": "list(object({ protocol = string; port = string; cidr_ip = string; action = string; desc = string }))",
+          "default": [],
+          "desc": "入站规则列表"
+        },
+        "egress_rules": {
+          "type": "list(object({ protocol = string; port = string; cidr_ip = string; action = string; desc = string }))",
+          "default": [
+            {
+              "protocol": "ALL",
+              "port": "ALL",
+              "cidr_ip": "0.0.0.0/0",
+              "action": "ACCEPT",
+              "desc": "Default Allow All Egress"
+            }
+          ],
+          "desc": "出站规则列表 (通常默认放通，但建行可能要求限制)"
+        },
+        "lite_rules": {
+          "type": "list(object({ ingress = list(string); egress = list(string) }))",
+          "default": [],
+          "desc": "简化规则集，格式为 [action]#[source]#[port]#[protocol]"
+        }
+      },
+      "system_limits": {
+        "project_id": {
+          "value": 0,
+          "desc": "默认项目 ID (0 代表默认项目)"
+        }
+      },
+      "outputs": [
+        "id"
+      ]
+    },
+    "ccb-tce-subnet": {
+      "desc": "子网，用于划分虚拟网络空间",
+      "source": "modules/ccb-tce-subnet",
+      "dependencies": [
+        "ccb-tce-vpc"
+      ],
+      "inputs": {
+        "vpc_id": {
+          "type": "string",
+          "desc": "所属 VPC ID (需引用 ccb-tce-vpc 模块输出)"
+        },
+        "subnet_name": {
+          "type": "string",
+          "desc": "子网名称 (e.g., subnet-app-prod)"
+        },
+        "cidr_block": {
+          "type": "string",
+          "desc": "子网网段 (e.g., 10.0.1.0/24)"
+        },
+        "availability_zone": {
+          "type": "string",
+          "desc": "可用区 (e.g., ap-beijing-1)"
+        },
+        "route_table_id": {
+          "type": "string",
+          "default": "",
+          "desc": "关联的路由表 ID (可选，为空时使用 VPC 默认路由表)"
+        }
+      },
+      "system_limits": {
+        "is_multicast": {
+          "value": false,
+          "desc": "子网是否开启组播。默认关闭。"
+        }
+      },
+      "outputs": [
+        "id",
+        "name",
+        "cidr_block",
+        "availability_zone",
+        "vpc_id",
+        "route_table_id",
+        "available_ip_count"
+      ]
+    },
+    "ccb-tce-vpc": {
+      "desc": "虚拟私有云，用于隔离网络环境",
+      "source": "modules/ccb-tce-vpc",
+      "inputs": {
+        "vpc_name": {
+          "type": "string",
+          "desc": "VPC 名称 (建议格式: vpc-{org}-{env})"
+        },
+        "cidr_block": {
+          "type": "string",
+          "desc": "VPC 网段 (e.g., 10.0.0.0/16, 172.16.0.0/12)"
+        },
+        "tags": {
+          "type": "map(string)",
+          "default": {},
+          "desc": "业务标签 (CostCenter, AppName 等)"
+        }
+      },
+      "system_limits": {
+        "dns_servers": {
+          "value": ["10.10.10.10", "10.10.10.11"],
+          "desc": "建行内部统一 DNS 服务器地址"
+        },
+        "is_multicast": {
+          "value": false,
+          "desc": "是否开启组播 (金融云通常禁用)"
+        }
+      },
+      "outputs": [
+        "id",
+        "name",
+        "cidr_block",
+        "default_route_table_id",
+        "is_default"
+      ]
+    },
+    "ccb-tce-cbs": {
+      "desc": "云硬盘，用于扩展存储容量",
+      "source": "modules/ccb-tce-cbs",
+      "inputs": {
+        "availability_zone": {
+          "type": "string",
+          "desc": "可用区 (必须与待挂载的 CVM 在同一可用区)"
+        },
+        "storage_name": {
+          "type": "string",
+          "desc": "云盘名称"
+        },
+        "storage_size": {
+          "type": "number",
+          "desc": "云盘大小 (GB)。TCE通常要求 >= 10GB 且为 10 的倍数。"
+        },
+        "attached_instance_id": {
+          "type": "string",
+          "default": "",
+          "desc": "待挂载的 CVM 实例 ID (可选)。若为空，则仅创建磁盘不挂载。"
+        },
+        "create_snapshot": {
+          "type": "bool",
+          "default": false,
+          "desc": "是否在创建磁盘后立即生成一个快照"
+        },
+        "snapshot_name": {
+          "type": "string",
+          "default": "ccb-cbs-snapshot",
+          "desc": "预置快照名称（仅在 create_snapshot 为 true 时生效）"
+        },
+        "create_snapshot_policy": {
+          "type": "bool",
+          "default": false,
+          "desc": "是否为该磁盘创建快照策略"
+        },
+        "snapshot_policy_name": {
+          "type": "string",
+          "default": "ccb-cbs-snapshot-policy",
+          "desc": "快照策略名称"
+        },
+        "snapshot_policy_repeat_hours": {
+          "type": "list(number)",
+          "default": [0],
+          "desc": "快照策略触发小时 (0~23，可设置多个)"
+        },
+        "snapshot_policy_repeat_weekdays": {
+          "type": "list(number)",
+          "default": [0],
+          "desc": "快照策略触发的工作日 (0=周日,6=周六)"
+        },
+        "snapshot_policy_retention_days": {
+          "type": "number",
+          "default": 7,
+          "desc": "快照策略的保留天数"
+        }
+      },
+      "system_limits": {
+        "storage_type": {
+          "value": "CLOUD_PREMIUM",
+          "desc": "介质类型。默认高性能云硬盘。"
+        },
+        "storage_usage": {
+          "value": "DATA_DISK",
+          "desc": "用途类型 (数据盘)"
+        },
+        "charge_type": {
+          "value": "POSTPAID_BY_HOUR",
+          "desc": "计费模式"
+        },
+        "encrypt": {
+          "value": false,
+          "desc": "是否加密 (银行生产环境可能强制要求 true，测试环境 false)"
+        }
+      },
+      "outputs": [
+        "storage_id",
+        "snapshot_id",
+        "snapshot_policy_id"
+      ]
+    },
+    "ccb-tce-cfs": {
+      "desc": "文件系统，用于共享存储",
+      "source": "modules/ccb-tce-cfs",
+      "inputs": {
+        "vpc_id": {
+          "type": "string",
+          "desc": "文件系统所属 VPC ID (AI 需引用 ccb-tce-vpc 模块输出)"
+        },
+        "subnet_id": {
+          "type": "string",
+          "desc": "文件系统挂载点子网 ID (AI 需引用 ccb-tce-vpc-subnet 模块输出)"
+        },
+        "availability_zone": {
+          "type": "string",
+          "desc": "可用区 (文件系统所在可用区，必须与子网同区)"
+        },
+        "name": {
+          "type": "string",
+          "desc": "文件系统名称"
+        },
+        "protocol": {
+          "type": "string",
+          "default": "NFS",
+          "desc": "协议类型 (NFS 或 CIFS)"
+        }
+      },
+      "system_limits": {
+        "storage_type": {
+          "value": "SD",
+          "desc": "文件系统存储类型 (标准型，TCE 常用)"
+        },
+        "access_group_name": {
+          "value": "PG-DEFAULT",
+          "desc": "权限组名称 (映射到 access_group_id)"
+        }
+      },
+      "outputs": [
+        "id",
+        "fs_ip"
+      ]
+    },
+    "ccb-tce-clb": {
+      "desc": "负载均衡器，用于分发流量",
+      "source": "modules/ccb-tce-clb",
+      "inputs": {
+        "clb_name": {
+          "type": "string",
+          "desc": "负载均衡实例名称 (e.g., clb-crm-prod)"
+        },
+        "network_type": {
+          "type": "string",
+          "default": "INTERNAL",
+          "desc": "网络类型: INTERNAL (内网) 或 OPEN (公网)"
+        },
+        "vpc_id": {
+          "type": "string",
+          "desc": "所属 VPC ID"
+        },
+        "subnet_id": {
+          "type": "string",
+          "desc": "所属子网 ID (内网 CLB 必须指定子网以分配 VIP)"
+        },
+        "security_groups": {
+          "type": "list(string)",
+          "default": [],
+          "desc": "绑定的安全组 ID 列表"
+        },
+        "master_zone_id": {
+          "type": "string",
+          "default": null,
+          "desc": "主可用区 ID (仅性能型需要指定，如 ap-beijing-1)"
+        }
+      },
+      "system_limits": {
+        "project_id": {
+          "value": 0,
+          "desc": "默认项目 ID"
+        },
+        "internet_charge_type": {
+          "value": "TRAFFIC_POSTPAID_BY_HOUR",
+          "desc": "公网计费模式 (仅当 network_type=OPEN 时生效)"
+        },
+        "internet_bandwidth_max_out": {
+          "value": 10,
+          "desc": "公网最大带宽 (Mbps)。内网 CLB 此参数无效。"
+        }
+      },
+      "outputs": [
+        "id",
+        "vip",
+        "network_type"
+      ]
+    },
+    "ccb-tce-cos": {
+      "desc": "对象存储服务，用于存储大量非结构化数据",
+      "source": "modules/ccb-tce-cos",
+      "inputs": {
+        "bucket_name": {
+          "type": "string",
+          "desc": "存储桶名称 (通常不含 AppID，Provider 会自动处理 AppID 后缀)"
+        },
+        "acl": {
+          "type": "string",
+          "default": "private",
+          "desc": "存储桶访问控制列表 (金融云合规要求必须私有)"
+        }
+      },
+      "system_limits": {
+        "versioning_enable": {
+          "value": false,
+          "desc": "是否开启多版本 (默认关闭)"
+        }
+      },
+      "outputs": [
+        "bucket_url"
+      ]
+    },
+    "ccb-tce-nat_gateway": {
+      "desc": "NAT 网关，用于将私有网络中的实例暴露到互联网",
+      "source": "modules/ccb-tce-nat_gateway",
+      "inputs": {
+        "vpc_id": {
+          "type": "string",
+          "desc": "VPC ID (用于关联 VPC；来自 ccb-tce-vpc 模块输出)"
+        },
+        "name": {
+          "type": "string",
+          "desc": "NAT 网关名称"
+        },
+        "eip_id": {
+          "type": "string",
+          "desc": "绑定的 EIP 实例 ID (eip-xxxx)"
+        },
+        "tags": {
+          "type": "map(string)",
+          "desc": "资源标签（基础 tags），必须包含 Project / Owner / Environment；模块会自动合并固定标签"
+        }
+      },
+      "system_limits": {
+        "max_concurrent": {
+          "value": 10000000,
+          "desc": "最大并发连接数。v1.59.18 支持值：1000000/3000000/10000000；合规固定为最大值 10000000。"
+        }
+      },
+      "outputs": [
+        "nat_gateway_id"
+      ]
+    },
+    "ccb-tce-dc_gateway": {
+      "desc": "专线网关，用于连接不同网络",
+      "source": "modules/ccb-tce-dc_gateway",
+      "inputs": {
+        "vpc_id": {
+          "type": "string",
+          "desc": "VPC ID（用于关联 VPC；内部会映射到 tencentcloud_dc_gateway.network_instance_id）"
+        },
+        "name": {
+          "type": "string",
+          "desc": "专线网关名称"
+        }
+      },
+      "system_limits": {
+        "network_type": {
+          "value": "VPC",
+          "desc": "关联网络类型。建行环境聚焦 VPC 关联，固定为 VPC。"
+        },
+        "gateway_type": {
+          "value": "NORMAL",
+          "desc": "网关类型: NORMAL (标准型) 或 NAT (NAT型)"
+        }
+      },
+      "outputs": [
+        "dc_gateway_id"
+      ]
+    },
+    "ccb-tce-eip": {
+      "desc": "弹性公网 IP，用于静态 IP 地址",
+      "source": "modules/ccb-tce-eip",
+      "inputs": {
+        "name": {
+          "type": "string",
+          "desc": "EIP 名称"
+        },
+        "instance_id": {
+          "type": "string",
+          "desc": "需要绑定的 CVM 或 CLB 实例 ID"
+        },
+        "tags": {
+          "type": "map(string)",
+          "desc": "资源标签（基础 tags），必须包含 Project / Owner / Environment；模块会自动合并固定标签"
+        }
+      },
+      "system_limits": {
+        "internet_charge_type": {
+          "value": "TRAFFIC_POSTPAID_BY_HOUR",
+          "desc": "计费模式 (按流量/带宽包)"
+        },
+        "internet_max_bandwidth_out": {
+          "value": 5,
+          "desc": "公网带宽上限 (Mbps)。银行防误操作：强制限流 5Mbps。"
+        }
+      },
+      "outputs": [
+        "eip_id",
+        "public_ip",
+        "eip_association_id"
+      ]
+    },
+    "ccb-tce-listener_http_https": {
+      "desc": "HTTP/HTTPS 监听器，用于监听请求并转发到后端服务",
+      "source": "modules/ccb-tce-listener_http_https",
+      "inputs": {
+        "clb_id": {
+          "type": "string",
+          "desc": "ID of the CLB instance"
+        },
+        "listener_name": {
+          "type": "string",
+          "desc": "Name of the CLB listener. Can only contain Chinese characters, English letters, numbers, underscore and hyphen '-'."
+        },
+        "protocol": {
+          "type": "string",
+          "desc": "Protocol type of the listener. Valid values: HTTP, HTTPS."
+        },
+        "port": {
+          "type": "number",
+          "desc": "Port of the CLB listener. Valid range: 1-65535."
+        },
+        "rules": {
+          "type": "list(object({ domain = string; url = string; backend_port = number; backend_ids = list(string) }))",
+          "desc": "List of forwarding rules. Each rule defines a domain/URL path and its backend configuration."
+        },
+        "certificate_id": {
+          "type": "string",
+          "default": null,
+          "desc": "ID of the server certificate. Required for HTTPS protocol."
+        },
+        "certificate_ssl_mode": {
+          "type": "string",
+          "default": null,
+          "desc": "Type of certificate. Valid values: UNIDIRECTIONAL (one-way), MUTUAL (two-way). Required for HTTPS."
+        },
+        "certificate_ca_id": {
+          "type": "string",
+          "default": null,
+          "desc": "ID of the client certificate. Required when certificate_ssl_mode is MUTUAL."
+        },
+        "sni_switch": {
+          "type": "bool",
+          "default": false,
+          "desc": "Indicates whether SNI is enabled. Only supported with HTTPS protocol. If enabled, each rule can have its own certificate."
+        },
+        "scheduler": {
+          "type": "string",
+          "default": "WRR",
+          "desc": "Scheduling method of the CLB listener. Valid values: WRR (weighted round-robin), IP HASH, LEAST_CONN."
+        },
+        "session_expire_time": {
+          "type": "number",
+          "default": null,
+          "desc": "Session persistence time in seconds. Valid range: 30-3600. Only available when scheduler is WRR."
+        },
+        "target_type": {
+          "type": "string",
+          "default": "NODE",
+          "desc": "Backend target type. Valid values: NODE (bind ordinary nodes), TARGETGROUP (bind target group)."
+        },
+        "forward_type": {
+          "type": "string",
+          "default": "HTTP",
+          "desc": "Forwarding protocol between CLB and backend. Valid values: HTTP, HTTPS, TRPC."
+        },
+        "http2_switch": {
+          "type": "bool",
+          "default": false,
+          "desc": "Indicates whether to enable HTTP/2 protocol."
+        }
+      },
+      "system_limits": {
+        "health_check_switch": {
+          "value": true,
+          "desc": "Indicates whether health check is enabled. Recommended to keep enabled."
+        },
+        "health_check_interval_time": {
+          "value": 5,
+          "desc": "Interval time of health check in seconds. Valid range: 5-300."
+        },
+        "health_check_health_num": {
+          "value": 3,
+          "desc": "Health threshold of health check. Number of consecutive successful checks to be considered healthy. Valid range: 2-10."
+        },
+        "health_check_unhealth_num": {
+          "value": 3,
+          "desc": "Unhealthy threshold of health check. Number of consecutive failed checks to be considered unhealthy. Valid range: 2-10."
+        },
+        "health_check_http_code": {
+          "value": 31,
+          "desc": "HTTP status code for health check. 1=1xx, 2=2xx, 4=3xx, 8=4xx, 16=5xx. Add values for multiple codes (e.g., 31=all)."
+        },
+        "health_check_http_path": {
+          "type": "string",
+          "default": "/",
+          "desc": "Path for HTTP health check. Must start with '/'."
+        },
+        "health_check_http_domain": {
+          "type": "string",
+          "default": "",
+          "desc": "Domain name for HTTP health check. Leave empty to use the forwarding domain."
+        },
+        "health_check_http_method": {
+          "type": "string",
+          "default": "HEAD",
+          "desc": "HTTP method for health check. Valid values: HEAD, GET."
+        }
+      },
+      "outputs": [
+        "clb_id",
+        "listener_id",
+        "listener_name",
+        "protocol",
+        "port",
+        "rule_ids",
+        "rules_info",
+        "scheduler",
+        "health_check_switch"
+      ]
+    },
+    "ccb-tce-listener_tcp_udp": {
+      "desc": "TCP/UDP 监听器，用于监听请求并转发到后端服务",
+      "source": "modules/ccb-tce-listener_tcp_udp",
+      "inputs": {
+        "clb_id": {
+          "type": "string",
+          "desc": "ID of the CLB instance"
+        },
+        "listener_name": {
+          "type": "string",
+          "desc": "Name of the CLB listener. Can only contain Chinese characters, English letters, numbers, underscore and hyphen '-'."
+        },
+        "protocol": {
+          "type": "string",
+          "desc": "Protocol type of the listener. Valid values: TCP, UDP, TCP_SSL."
+        },
+        "port": {
+          "type": "number",
+          "desc": "Port of the CLB listener. Valid range: 1-65535."
+        },
+        "certificate_id": {
+          "type": "string",
+          "default": null,
+          "desc": "ID of the server certificate. Required for TCP_SSL protocol."
+        },
+        "certificate_ssl_mode": {
+          "type": "string",
+          "default": null,
+          "desc": "Type of certificate. Valid values: UNIDIRECTIONAL (one-way), MUTUAL (two-way). Required for TCP_SSL."
+        },
+        "certificate_ca_id": {
+          "type": "string",
+          "default": null,
+          "desc": "ID of the client certificate. Required when certificate_ssl_mode is MUTUAL."
+        },
+        "scheduler": {
+          "type": "string",
+          "default": "WRR",
+          "desc": "Scheduling method of the CLB listener. Valid values: WRR (weighted round-robin), LEAST_CONN. Note: Layer 4 does NOT support IP HASH."
+        },
+        "session_expire_time": {
+          "type": "number",
+          "default": null,
+          "desc": "Session persistence time in seconds. Valid range: 30-3600. Only available when scheduler is WRR. Not available for TCP_SSL."
+        },
+        "target_type": {
+          "type": "string",
+          "default": "NODE",
+          "desc": "Backend target type. Valid values: NODE (bind ordinary nodes), TARGETGROUP (bind target group)."
+        },
+        "health_check_port": {
+          "type": "number",
+          "default": null,
+          "desc": "Health check port. Default uses the backend service port. Only applicable to TCP/UDP/TCP_SSL listeners."
+        },
+        "health_check_http_code": {
+          "type": "number",
+          "default": null,
+          "desc": "HTTP health check status code. When health_check_type is HTTP, this is required. 1=1xx, 2=2xx, 4=3xx, 8=4xx, 16=5xx."
+        },
+        "health_check_http_domain": {
+          "type": "string",
+          "default": null,
+          "desc": "HTTP health check domain of TCP listener. Used when health_check_type is HTTP."
+        },
+        "health_check_http_method": {
+          "type": "string",
+          "default": "HEAD",
+          "desc": "HTTP health check method. Valid values: HEAD, GET. Used when health_check_type is HTTP."
+        },
+        "health_check_http_path": {
+          "type": "string",
+          "default": null,
+          "desc": "HTTP health check path. Must start with '/'. Used when health_check_type is HTTP."
+        },
+        "health_check_http_version": {
+          "type": "string",
+          "default": null,
+          "desc": "HTTP version of backend service. Valid values: HTTP/1.0, HTTP/1.1. Used when health_check_type is HTTP."
+        },
+        "health_check_context_type": {
+          "type": "string",
+          "default": null,
+          "desc": "Health check input format. Valid values: HEX, TEXT. Required when health_check_type is CUSTOM."
+        },
+        "health_check_send_context": {
+          "type": "string",
+          "default": null,
+          "desc": "Health check send content. Required when health_check_type is CUSTOM. Max length: 500 chars."
+        },
+        "health_check_recv_context": {
+          "type": "string",
+          "default": null,
+          "desc": "Health check receive content (expected response). Required when health_check_type is CUSTOM. Max length: 500 chars."
+        },
+        "backend_instance_ids": {
+          "type": "list(string)",
+          "default": [],
+          "desc": "List of backend CVM instance IDs. If empty, no backend attachment will be created. This is an OPTIONAL feature - users can still manually create tencentcloud_clb_attachment if preferred."
+        },
+        "backend_port": {
+          "type": "number",
+          "default": null,
+          "desc": "Backend service port for all targets. Required when backend_instance_ids is not empty."
+        }
+      },
+      "system_limits": {
+        "health_check_switch": {
+          "value": true,
+          "desc": "Indicates whether health check is enabled. Recommended to keep enabled."
+        },
+        "health_check_type": {
+          "value": "TCP",
+          "desc": "Protocol used for health check. Valid values: TCP (default), HTTP, CUSTOM."
+        },
+        "health_check_interval_time": {
+          "value": 5,
+          "desc": "Interval time of health check in seconds. Valid range: 5-300."
+        },
+        "health_check_time_out": {
+          "value": 2,
+          "desc": "Response timeout of health check in seconds. Valid range: 2-60. Must be less than interval_time. Only for TCP/UDP/TCP_SSL."
+        },
+        "health_check_health_num": {
+          "value": 3,
+          "desc": "Health threshold of health check. Number of consecutive successful checks to be considered healthy. Valid range: 2-10."
+        },
+        "health_check_unhealth_num": {
+          "value": 3,
+          "desc": "Unhealthy threshold of health check. Number of consecutive failed checks to be considered unhealthy. Valid range: 2-10."
+        }
+      },
+      "outputs": [
+        "clb_id",
+        "listener_id",
+        "listener_name",
+        "protocol",
+        "port",
+        "scheduler",
+        "health_check_switch",
+        "health_check_type",
+        "target_type",
+        "attachment_created",
+        "backend_count"
+      ]
+    },
+    "ccb-tce-eni": {
+      "desc": "弹性网卡，用于为 CVM 提供额外的网络接口",
+      "source": "modules/ccb-tce-eni",
+      "inputs": {
+        "vpc_id": {
+          "type": "string",
+          "desc": "VPC ID (网卡所属 VPC)"
+        },
+        "subnet_id": {
+          "type": "string",
+          "desc": "子网 ID (网卡所属子网)"
+        },
+        "name": {
+          "type": "string",
+          "desc": "网卡名称"
+        },
+        "security_groups": {
+          "type": "list(string)",
+          "desc": "网卡绑定的安全组 ID 列表"
+        },
+        "secondary_private_ip_count": {
+          "type": "number",
+          "default": 0,
+          "desc": "自动分配的辅助内网 IP 数量（不指定具体 IP，避免冲突）"
+        },
+        "instance_id": {
+          "type": "string",
+          "desc": "需要绑定的 CVM 实例 ID"
+        },
+        "tags": {
+          "type": "map(string)",
+          "desc": "资源标签（基础 tags），必须包含 Project / Owner / Environment；模块会自动合并固定标签"
+        }
+      },
+      "system_limits": {
+        "description": {
+          "value": "Created by Terraform for HA/Multi-homing",
+          "desc": "描述（固定）"
+        }
+      },
+      "outputs": [
+        "eni_id",
+        "primary_private_ip_address",
+        "mac_address",
+        "eni_attachment_id"
+      ]
+    },
+    "ccb-tce-vpc_acl": {
+      "desc": "VPC 访问控制列表，用于控制子网内的流量",
+      "source": "modules/ccb-tce-vpc-acl",
+      "inputs": {
+        "vpc_id": {
+          "type": "string",
+          "desc": "所属 VPC ID (AI 需引用 ccb-tce-vpc 模块输出)"
+        },
+        "ingress_entries": {
+          "type": "list(object({ protocol = string; port = string; cidr_ip = string; action = string; desc = string }))",
+          "default": [],
+          "desc": "入站规则列表"
+        },
+        "egress_entries": {
+          "type": "list(object({ protocol = string; port = string; cidr_ip = string; action = string; desc = string }))",
+          "default": [],
+          "desc": "出站规则列表"
+        },
+        "name": {
+          "type": "string",
+          "default": "ccb-acl-default",
+          "desc": "ACL 名称"
+        }
+      },
+      "system_limits": {},
+      "outputs": [
+        "id"
+      ]
+    }
+  }
+ }
